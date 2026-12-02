@@ -1,5 +1,5 @@
 
-name: SmartLight Backup Agent
+name: SmartLight Backup Agent (BETA)
 version: "1.0.4"
 slug: smartlight_backup_agent
 description: Automated encrypted Home Assistant backups to SmartLight NAS
