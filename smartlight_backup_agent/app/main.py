@@ -31,7 +31,7 @@ SCHEDULE_STATE_PATH = Path("/data/backup_schedule_state.json")
 
 SUPERVISOR_URL = "http://supervisor"
 DEFAULT_SERVER_URL = "https://backup.smartlight.lt"
-AGENT_VERSION = "1.0.3"
+AGENT_VERSION = "1.0.4"
 
 HEARTBEAT_INTERVAL = 60
 POLICY_SYNC_INTERVAL = 300
@@ -994,6 +994,43 @@ async def run_recurring_backup_if_due(session, config, policy):
     )
 
 
+def primary_local_ipv4(result):
+    from ipaddress import ip_interface
+    data = result.get("data", result)
+    if not isinstance(data, dict):
+        return None
+    interfaces = data.get("interfaces", [])
+    if not isinstance(interfaces, list):
+        return None
+    candidates = []
+    for interface in interfaces:
+        if not isinstance(interface, dict) or not interface.get("connected") or not interface.get("enabled"):
+            continue
+        block = interface.get("ipv4") or {}
+        if not isinstance(block, dict):
+            continue
+        for address in block.get("address", []):
+            try:
+                addr = ip_interface(address).ip
+                if addr.version == 4 and not (addr.is_loopback or addr.is_link_local or addr.is_unspecified or addr.is_multicast):
+                    candidates.append((not bool(interface.get("primary")), not bool(block.get("gateway")), str(addr)))
+            except (TypeError, ValueError):
+                continue
+    return min(candidates)[2] if candidates else None
+
+
+async def host_network_telemetry(session):
+    # Read-only info endpoint: existing backup role suffices.
+    try:
+        result = await supervisor_json_request(
+            session, "GET", "/network/info", timeout=aiohttp.ClientTimeout(total=5)
+        )
+        return primary_local_ipv4(result)
+    except Exception:
+        # IP telemetry must never prevent heartbeat or backups.
+        return None
+
+
 async def heartbeat(session, config):
     payload = {
         "client_code": config["client_code"],
@@ -1004,6 +1041,9 @@ async def heartbeat(session, config):
         ),
     }
 
+    local_ip = await host_network_telemetry(session)
+    if local_ip:
+        payload["local_ip"] = local_ip
     payload["backup_telemetry"]={**TELEMETRY,"stage_age":int(time.monotonic()-STAGE_AT)}
     try:
         usage=shutil.disk_usage(BACKUP_DIR)
